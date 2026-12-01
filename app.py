@@ -83,6 +83,7 @@ if __name__ == '__main__':
     srv = server.Server(('127.0.0.1', 0), server.H)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    server.share_apply()                                                  # 开着「手机访问」就一起启动
     win = webview.create_window(TITLE, f'http://127.0.0.1:{port}/', width=1400, height=1000,
                                 min_size=(800, 600), background_color='#141414', text_select=False)
     win.events.shown += lambda: on_shown(win)

@@ -2,9 +2,11 @@
 - 漫画库默认是程序旁边的 library 文件夹，可用 config.json 的 "library" 覆盖
 - 可从 Kindle 电脑版导入没有 DRM 的个人文档（见 kindle.py）
 - 支持手动旋转单页（存在 rotations.json）
+- 手机访问：另开一个监听 0.0.0.0 的服务，必须输入密码（设置存在 share.json）
 调试用: python server.py [端口]   然后用浏览器打开 http://127.0.0.1:端口/
 """
-import http.server, io, json, os, re, socketserver, sys, threading, time, urllib.parse, zipfile
+import hashlib, hmac, http.server, io, ipaddress, json, os, re, secrets, shutil, socket, socketserver, \
+    subprocess, sys, threading, time, urllib.parse, zipfile
 
 import kindle
 
@@ -21,6 +23,7 @@ LIB = os.path.abspath(os.path.expandvars(os.path.expanduser(CONF['library'])))
 META = os.path.join(DATA, '.cache')
 PROG = os.path.join(DATA, 'progress.json')
 ROTS = os.path.join(DATA, 'rotations.json')
+SHARE = os.path.join(DATA, 'share.json')
 LOG = os.path.join(DATA, 'server.log')
 os.makedirs(META, exist_ok=True)
 os.makedirs(LIB, exist_ok=True)
@@ -216,6 +219,176 @@ def job_status():
                 'items': [{k: it[k] for k in ('asin', 'title', 'state', 'msg')} for it in job['items']]}
 
 
+# ---------------- 手机访问 ----------------
+# 窗口自己用的服务只监听 127.0.0.1，不要密码；手机访问另开一个监听 0.0.0.0 的服务（Server.public），
+# 除了登录页以外的所有请求都要带登录后发的 cookie。cookie 由密码算出来，改密码后旧设备要重新登录。
+DEFAULT_PORT = 47615
+TS_NET = ipaddress.ip_network('100.64.0.0/10')       # Tailscale 分配的地址段
+try:
+    import qrcode, qrcode.image.svg
+    QR_OK = True
+except ImportError:
+    QR_OK = False
+share_lock = threading.Lock()
+fails = {}                                           # ip -> [失败次数, 第一次失败的时间]
+
+
+def share_conf():
+    c = {'enabled': False, 'port': DEFAULT_PORT, 'password': '', 'secret': ''}
+    c.update(load_json(SHARE))
+    return c
+
+
+share = {'srv': None, 'error': '', 'conf': share_conf()}
+
+
+def auth_token():
+    c = share['conf']
+    return hmac.new(c['secret'].encode(), c['password'].encode('utf-8'), hashlib.sha256).hexdigest()
+
+
+def share_apply():
+    """按当前设置启动、重启或停止手机访问服务。"""
+    with share_lock:
+        c = share['conf']
+        old = share['srv']
+        if old and (not c['enabled'] or old.server_address[1] != c['port']):
+            old.shutdown()
+            old.server_close()
+            share['srv'] = old = None
+        share['error'] = ''
+        if not c['enabled'] or old:
+            return
+        if not c['password']:
+            share['error'] = '还没有设置密码'
+            return
+        if not c['secret']:
+            c['secret'] = secrets.token_hex(16)
+            save_json(SHARE, c)
+        try:
+            srv = Server(('0.0.0.0', c['port']), H)
+        except OSError as e:
+            share['error'] = f'端口 {c["port"]} 用不了，可能被别的程序占用了（{e.strerror or e}）'
+            return
+        srv.public = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        share['srv'] = srv
+
+
+def tailscale_info():
+    exe = shutil.which('tailscale')
+    if not exe:
+        p = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Tailscale', 'tailscale.exe')
+        exe = p if os.path.exists(p) else None
+    if not exe:
+        return {'installed': False}
+    try:
+        r = subprocess.run([exe, 'status', '--json'], capture_output=True, timeout=4,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        d = json.loads(r.stdout.decode('utf-8', 'replace'))
+    except Exception:
+        return {'installed': True, 'running': False}
+    me = d.get('Self') or {}
+    return {'installed': True, 'running': d.get('BackendState') == 'Running',
+            'name': (me.get('DNSName') or '').rstrip('.'),
+            'ips': [ip for ip in me.get('TailscaleIPs') or [] if ':' not in ip]}
+
+
+def local_ips():
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))             # UDP 不会真的发包，只是让系统选出默认网卡
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        ips += [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except OSError:
+        pass
+    out = []
+    for ip in ips:
+        a = ipaddress.ip_address(ip)
+        if not (a.is_loopback or a.is_link_local) and ip not in out:
+            out.append(ip)
+    return out
+
+
+def share_status(detail=False):
+    c = share['conf']
+    st = {'enabled': c['enabled'], 'port': c['port'], 'password': c['password'],
+          'running': bool(share['srv']), 'error': share['error'], 'qr': QR_OK}
+    if detail:
+        ts = tailscale_info()
+        port = c['port']
+        urls = []
+        if ts.get('running'):
+            urls += [{'kind': 'tailscale', 'url': f'http://{ip}:{port}/'} for ip in ts['ips']]
+            if ts['name']:
+                urls.append({'kind': 'tailscale', 'url': f'http://{ts["name"]}:{port}/'})
+        for ip in local_ips():
+            u = f'http://{ip}:{port}/'
+            if not any(x['url'] == u for x in urls):
+                urls.append({'kind': 'tailscale' if ipaddress.ip_address(ip) in TS_NET else 'lan', 'url': u})
+        urls.sort(key=lambda x: x['kind'] != 'tailscale')
+        st.update(tailscale=ts, urls=urls)
+    return st
+
+
+def share_update(d):
+    c = dict(share['conf'])
+    if 'port' in d:
+        port = int(d['port'])
+        if not 1024 <= port <= 65535:
+            raise ValueError('端口要在 1024 到 65535 之间')
+        c['port'] = port
+    if 'password' in d:
+        c['password'] = str(d['password']).strip()
+    if 'enabled' in d:
+        c['enabled'] = bool(d['enabled'])
+    if c['enabled'] and len(c['password']) < 4:
+        raise ValueError('密码至少 4 位')
+    if c['password'] != share['conf']['password'] or not c['secret']:
+        c['secret'] = secrets.token_hex(16)          # 换了密码，已登录的设备都要重新输入
+    save_json(SHARE, c)
+    share['conf'] = c
+    share_apply()
+
+
+def qr_svg(text):
+    b = io.BytesIO()
+    qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage, border=2).save(b)
+    return b.getvalue()
+
+
+LOGIN_HTML = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#141414">
+<title>漫画书架</title><link rel="icon" href="data:,"><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#141414;color:#e8e6e3;color-scheme:dark;
+font-family:system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
+form{max-width:320px;margin:0 auto;padding:22vh 16px 0;display:flex;flex-direction:column;gap:14px}
+h1{margin:0 0 4px;font-size:22px;font-weight:600}p{margin:0;color:#9a9895;font-size:14px;line-height:1.6}
+input{font:inherit;font-size:16px;padding:12px 14px;border-radius:8px;border:1px solid #333;background:#0e0e0e;color:inherit;outline:none}
+input:focus{border-color:#666}button{font:inherit;font-size:16px;padding:12px;border:0;border-radius:8px;
+background:#f0a33a;color:#111;font-weight:600}button:disabled{opacity:.5}#err{color:#e07a6a;min-height:1.6em}
+</style></head><body><form id="f"><h1>漫画书架</h1><p>请输入电脑上「手机访问」里设置的密码</p>
+<input id="pw" type="password" autocomplete="current-password" placeholder="密码" autofocus>
+<button id="go">进入</button><p id="err"></p></form><script>
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault(); const go = document.getElementById('go'), err = document.getElementById('err');
+  go.disabled = true; err.textContent = '';
+  try {
+    const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({password:document.getElementById('pw').value})});
+    if (r.ok) { location.reload(); return; }
+    err.textContent = (await r.json()).error || '登录失败';
+  } catch { err.textContent = '连不上电脑，请确认电脑上的漫画书架正在运行'; }
+  go.disabled = false;
+};
+</script></body></html>'''
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):
         try:
@@ -224,7 +397,7 @@ class H(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def send(self, code, body, ctype='application/json; charset=utf-8', cache=False):
+    def send(self, code, body, ctype='application/json; charset=utf-8', cache=False, headers=()):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode('utf-8')
         elif isinstance(body, str):
@@ -232,7 +405,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'max-age=86400' if cache else 'no-store')
+        self.send_header('Cache-Control', 'private, max-age=86400' if cache else 'no-store')
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -242,12 +417,55 @@ class H(http.server.BaseHTTPRequestHandler):
     def body(self):
         return json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
 
+    def authed(self):
+        if not self.server.public:
+            return True
+        want = auth_token()
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == 'ms_auth' and hmac.compare_digest(v, want):
+                return True
+        return False
+
+    def login(self):
+        ip = self.client_address[0]
+        now = time.time()
+        with lock:
+            f = fails.get(ip)
+            if f and now - f[1] > 600:
+                del fails[ip]
+                f = None
+            if f and f[0] >= 10:
+                return self.send(429, {'error': '密码错误次数太多，请 10 分钟后再试'})
+        pw = str(self.body().get('password', '')).strip()
+        c = share['conf']
+        if c['password'] and hmac.compare_digest(pw.encode('utf-8'), c['password'].encode('utf-8')):
+            with lock:
+                fails.pop(ip, None)
+            self.log_message('LOGIN ok %s', ip)
+            return self.send(200, {'ok': True}, headers=[
+                ('Set-Cookie', f'ms_auth={auth_token()}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax')])
+        with lock:
+            f = fails.setdefault(ip, [0, now])
+            f[0] += 1
+        self.log_message('LOGIN failed %s', ip)
+        time.sleep(1)
+        return self.send(403, {'error': '密码不对'})
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         try:
+            if not self.authed():
+                if u.path in ('/', '/index.html'):
+                    return self.send(200, LOGIN_HTML, 'text/html; charset=utf-8')
+                return self.send(401, {'error': '需要登录'})
             if u.path in ('/', '/index.html'):
                 return self.send(200, open(os.path.join(RES, 'index.html'), 'rb').read(), 'text/html; charset=utf-8')
+            if u.path == '/api/share' and not self.server.public:     # 手机访问的设置只能在电脑窗口里改
+                return self.send(200, share_status(detail=q.get('brief') != '1'))
+            if u.path == '/qr' and not self.server.public and QR_OK:
+                return self.send(200, qr_svg(q['text']), 'image/svg+xml')
             if u.path == '/api/books':
                 prog = load_json(PROG)
                 out = []
@@ -285,6 +503,13 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         try:
+            if u.path == '/api/login':
+                return self.login()
+            if not self.authed():
+                return self.send(401, {'error': '需要登录'})
+            if u.path == '/api/share' and not self.server.public:
+                share_update(self.body())
+                return self.send(200, share_status(detail=True))
             if u.path == '/api/log':
                 msg = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode('utf-8', 'replace')
                 self.log_message('CLIENT %s', msg[:2000])
@@ -330,9 +555,13 @@ class H(http.server.BaseHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    public = False          # True = 手机访问用的服务，要密码
 
 
 if __name__ == '__main__':
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 47615
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 47616     # 47615 留给手机访问
     print(f'http://127.0.0.1:{port}/  library={LIB}')
+    share_apply()
+    if share['srv'] or share['error']:
+        print('手机访问:', share['error'] or f'端口 {share["conf"]["port"]}')
     Server(('127.0.0.1', port), H).serve_forever()

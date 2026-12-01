@@ -10,6 +10,8 @@ progress.json
 progress.json.tmp
 rotations.json
 rotations.json.tmp
+share.json
+share.json.tmp
 config.json
 server.log
 .cache/
@@ -19,3 +21,6 @@ library/
 # 漫画文件
 *.cbz
 *.cbz.part
+
+# 调试产物
+.playwright-mcp/

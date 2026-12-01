@@ -5,6 +5,7 @@
 <title>漫画书架</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141414'/%3E%3Cpath d='M14 16h16c3 0 2 2 2 4v30c-2-2-4-3-7-3H14zM50 16H34c-3 0-2 2-2 4v30c2-2 4-3 7-3h11z' fill='%23f0a33a'/%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c1c1c">
 <style>
 :root{
   --bg:#141414; --bar:#1c1c1c; --line:#2a2a2a; --text:#e8e6e3; --muted:#9a9895;
@@ -117,6 +118,47 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .kfoot label input{accent-color:var(--accent)}
 .kfoot .spacer{flex:1}
 .kfoot .pill:disabled{opacity:.45;cursor:default}
+
+/* ---------- 手机访问 ---------- */
+.sbody{flex:1;overflow:auto;padding:4px 20px 8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.srow{display:flex;align-items:center;gap:12px;padding:9px 0;font-size:14px}
+.srow > span{width:96px;flex:none;color:var(--muted)}
+.srow .search{width:200px}
+.srow input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px;margin:0;cursor:pointer}
+.sstate{font-size:13px;padding:4px 0 10px;color:var(--muted)}
+.sstate.ok{color:#7fbf7f} .sstate.err{color:#e07a6a}
+.surls{display:flex;gap:18px;align-items:flex-start;padding:14px 0;border-top:1px solid #262626}
+.qr{width:156px;height:156px;flex:none;background:#fff;border-radius:8px;padding:4px}
+.qr img{width:100%;height:100%;display:block;image-rendering:pixelated}
+.ulist{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.ulist .k{font-size:12px;color:var(--muted);margin-bottom:2px}
+.urow{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;cursor:pointer}
+.urow:hover{background:#222}
+.urow.on{border-color:var(--accent)}
+.urow .tag{font-size:11px;padding:1px 7px;border-radius:8px;background:#2c2c2c;color:var(--muted);flex:none}
+.urow .tag.ts{background:#3a2c14;color:var(--accent)}
+.urow code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Consolas,monospace;font-size:12.5px}
+.urow button{font-size:12px;color:var(--muted);padding:2px 6px;border-radius:4px}
+.urow button:hover{background:#333;color:var(--text)}
+.shint{font-size:12px;color:var(--muted);line-height:1.75;padding:10px 0 4px;border-top:1px solid #262626}
+.shint b{color:#ccc;font-weight:500}
+
+/* ---------- 手机 ---------- */
+.zone{touch-action:manipulation}
+@media (max-width:640px){
+  .topbar{flex-wrap:wrap;gap:10px 12px;padding:10px 16px}
+  .topbar h1{font-size:18px}
+  .search{order:9;flex:1 1 100%;width:auto;font-size:16px;padding:8px 12px}
+  .continue{margin:16px 16px 0;padding:12px;gap:14px}
+  .continue img{height:92px}
+  .continue .t{font-size:15px;margin-bottom:8px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:22px 14px;padding:18px 16px 40px}
+  .rtop{padding:8px 8px}
+  .rbot{padding:12px 18px calc(14px + env(safe-area-inset-bottom))}
+  .menu{left:8px;right:8px;width:auto;max-height:calc(100% - 64px);overflow:auto}
+  .modal{padding:12px}
+  .surls{flex-direction:column}
+}
 </style>
 </head>
 <body>
@@ -125,7 +167,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   <div class="topbar">
     <h1>图书馆</h1><span class="count" id="count"></span>
     <div class="spacer"></div>
-    <button class="tbtn" id="kbtn" title="把 Kindle 电脑版里的漫画转成 cbz 放进书架">从 Kindle 导入</button>
+    <button class="tbtn hidden" id="sbtn" title="让手机通过浏览器看书架里的漫画">手机访问</button>
+    <button class="tbtn hidden" id="kbtn" title="把 Kindle 电脑版里的漫画转成 cbz 放进书架">从 Kindle 导入</button>
     <input class="search" id="q" placeholder="搜索书名" autocomplete="off">
     <div class="seg" id="sort">
       <button data-v="recent">最近阅读</button><button data-v="title">书名</button>
@@ -152,6 +195,22 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   </div>
 </div>
 
+<div class="modal hidden" id="smodal">
+  <div class="dlg" role="dialog" aria-labelledby="stitle">
+    <header><h2 id="stitle">手机访问</h2><button class="x" id="sclose" title="关闭">×</button></header>
+    <div class="sub">开启后，手机用浏览器打开下面的地址就能看书架里的漫画，阅读进度和电脑共用。进入时要输入密码。看的时候电脑上的漫画书架要开着。</div>
+    <div class="sbody">
+      <label class="srow"><span>开启手机访问</span><input type="checkbox" id="son"></label>
+      <div class="srow"><span>密码</span><input class="search" id="spw" type="text" autocomplete="off" spellcheck="false" placeholder="至少 4 位"></div>
+      <div class="srow"><span>端口</span><input class="search" id="sport" type="number" min="1024" max="65535"></div>
+      <div class="sstate" id="sstate"></div>
+      <div id="surls"></div>
+      <div class="shint" id="shint"></div>
+    </div>
+    <footer><div class="kfoot"><div class="spacer"></div><button class="pill main" id="ssave">保存</button></div></footer>
+  </div>
+</div>
+
 <section id="reader" class="hidden chrome-off">
   <div id="stage"></div>
   <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
@@ -174,7 +233,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
     <div class="seg" data-k="bg"><button data-v="#111">黑色</button><button data-v="#2a2a2a">深灰</button><button data-v="#f4efe6">纸白</button></div>
     <h4>旋转本页</h4>
     <div class="rots" id="rots"></div>
-    <div class="tip">点屏幕左右两侧翻页，点中间显示菜单。<br>键盘：← → 翻页，F 全屏，Esc 返回。<br>横向跨页始终整张显示。</div>
+    <div class="tip">点屏幕左右两侧或左右滑动翻页，点中间显示菜单。<br>键盘：← → 翻页，F 全屏，Esc 返回。<br>横向跨页始终整张显示。</div>
   </div>
   <div class="endcard hidden" id="end"></div>
   <div class="toast" id="toast" style="opacity:0"></div>
@@ -193,10 +252,16 @@ const store = {
 const prefs = Object.assign({layout:'single', dir:'rtl', bg:'#111'}, store.get('prefs', {}));
 let sortMode = store.get('sort', 'recent');
 let BOOKS = [];
+// 手机上登录失效（比如电脑上改了密码）时，刷新页面回到密码页
+async function getJSON(url){
+  const r = await fetch(url);
+  if (r.status === 401) { location.reload(); throw new Error('需要重新登录'); }
+  return r.json();
+}
 
 /* ---------------- 书架 ---------------- */
 async function loadLibrary(){
-  BOOKS = await (await fetch('/api/books')).json();
+  BOOKS = await getJSON('/api/books');
   renderLibrary();
 }
 function pctOf(b){ return b.progress ? Math.round((b.progress.page + 1) / b.total * 100) : 0 }
@@ -258,7 +323,7 @@ function buildViews(){
   R.vi = Math.max(0, v.findIndex(x => x.includes(R.page)));
 }
 async function openBook(id){
-  const meta = await (await fetch('/api/book?id=' + encodeURIComponent(id))).json();
+  const meta = await getJSON('/api/book?id=' + encodeURIComponent(id));
   if (meta.error) { location.hash = ''; return; }
   R.book = BOOKS.find(b => b.id === id) || {id, title:id.replace(/\.(cbz|zip)$/i, '')};
   R.dims = meta.dims; R.rot = meta.rot || meta.dims.map(() => 0);
@@ -326,6 +391,7 @@ function toggleChrome(on){
   r.classList.toggle('chrome-off', off); if (off) $('#menu').classList.add('hidden');
 }
 document.querySelectorAll('.zone').forEach(z => z.addEventListener('click', () => {
+  if (Date.now() - swipeT < 500) return;           // 刚滑动翻过页，忽略随后的点击
   if (!$('#menu').classList.contains('hidden')) { $('#menu').classList.add('hidden'); return; }
   if (z.dataset.z === 'c') toggleChrome(); else { toggleChrome(false); go(nextDir(z.dataset.z)); }
 }));
@@ -333,7 +399,13 @@ $('#slider').addEventListener('input', e => { R.vi = +e.target.value; show(); })
 $('#back').onclick = () => location.hash = '';
 $('#aa').onclick = e => { e.stopPropagation(); $('#menu').classList.toggle('hidden'); syncMenu(); };
 $('#full').onclick = () => toggleFull();
-function toggleFull(){ document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}) }
+// iPhone 的浏览器不支持网页全屏（没有 requestFullscreen），那里隐藏全屏按钮
+const canFull = !!document.documentElement.requestFullscreen;
+if (!canFull) $('#full').classList.add('hidden');
+function toggleFull(){
+  if (!canFull) return;
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+}
 function syncMenu(){
   document.querySelectorAll('#menu .seg').forEach(s => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', prefs[s.dataset.k] === b.dataset.v)));
   syncRots();
@@ -467,7 +539,67 @@ $('#kall').addEventListener('change', e => {
   K.sel = new Set(e.target.checked ? K.books.filter(b => !b.imported).map(b => b.asin) : []); renderKindle();
 });
 
+/* ---------------- 手机访问（只在电脑窗口里出现） ---------------- */
+const S = {st:null, sel:0};
+async function openShare(){
+  $('#smodal').classList.remove('hidden');
+  $('#sstate').className = 'sstate'; $('#sstate').textContent = '读取中…';
+  $('#surls').innerHTML = ''; $('#shint').innerHTML = '';
+  try { S.st = await (await fetch('/api/share')).json(); }
+  catch (err) { $('#sstate').textContent = '读取失败：' + err.message; return; }
+  $('#son').checked = S.st.enabled; $('#spw').value = S.st.password; $('#sport').value = S.st.port;
+  renderShare();
+}
+function renderShare(){
+  const st = S.st, el = $('#sstate');
+  if (st.error) { el.className = 'sstate err'; el.textContent = st.error; }
+  else if (st.running) { el.className = 'sstate ok'; el.textContent = `● 已开启，正在端口 ${st.port} 上等待手机连接`; }
+  else { el.className = 'sstate'; el.textContent = '未开启'; }
+  const urls = st.running ? st.urls || [] : [];
+  S.sel = Math.min(S.sel, Math.max(0, urls.length - 1));
+  $('#surls').className = urls.length ? 'surls' : '';
+  $('#surls').innerHTML = urls.length ? `
+    ${st.qr ? `<div class="qr"><img alt="二维码" src="/qr?text=${encodeURIComponent(urls[S.sel].url)}"></div>` : ''}
+    <div class="ulist"><div class="k">手机浏览器打开${st.qr ? '（或扫左边的二维码）' : ''}：</div>
+    ${urls.map((u, k) => `<div class="urow${k === S.sel ? ' on' : ''}" data-k="${k}">
+      <span class="tag${u.kind === 'tailscale' ? ' ts' : ''}">${u.kind === 'tailscale' ? 'Tailscale' : '局域网'}</span>
+      <code>${esc(u.url)}</code><button data-copy="${k}">复制</button></div>`).join('')}</div>` : '';
+  const ts = st.tailscale || {};
+  const lan = '<b>局域网</b>地址只在手机和电脑连同一个 Wi-Fi 时能用。';
+  $('#shint').innerHTML = (
+    !ts.installed ? `${lan}<br>想在外面（4G、别的 Wi-Fi）也能看：在电脑和手机上都装 <b>Tailscale</b>，登录同一个账号，再回来这里就会出现 Tailscale 地址。`
+    : !ts.running ? `${lan}<br>电脑上的 Tailscale 已安装，但没有连接。打开 Tailscale 并登录后，再回来这里就会出现 Tailscale 地址。`
+    : `<b>Tailscale</b> 地址在任何网络下都能用，手机上也要打开 Tailscale 并登录同一个账号。<br>${lan}`
+  ) + '<br>第一次开启时 Windows 可能弹出防火墙提示，请点「允许」，否则手机连不上。';
+}
+async function saveShare(){
+  const body = {enabled:$('#son').checked, password:$('#spw').value.trim(), port:+$('#sport').value || 47615};
+  $('#ssave').disabled = true;
+  try {
+    const d = await (await fetch('/api/share', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+    if (d.error) { $('#sstate').className = 'sstate err'; $('#sstate').textContent = d.error; }
+    else { S.st = d; renderShare(); }
+  } catch (err) { $('#sstate').className = 'sstate err'; $('#sstate').textContent = '保存失败：' + err.message; }
+  $('#ssave').disabled = false;
+}
+$('#sbtn').onclick = openShare;
+$('#sclose').onclick = () => $('#smodal').classList.add('hidden');
+$('#smodal').addEventListener('click', e => { if (e.target.id === 'smodal') $('#smodal').classList.add('hidden'); });
+$('#ssave').onclick = saveShare;
+$('#surls').addEventListener('click', async e => {
+  const c = e.target.closest('[data-copy]');
+  if (c) {
+    const url = S.st.urls[+c.dataset.copy].url;
+    try { await navigator.clipboard.writeText(url); c.textContent = '已复制'; } catch { c.textContent = '复制失败'; }
+    setTimeout(() => c.textContent = '复制', 1500); return;
+  }
+  const row = e.target.closest('.urow'); if (row) { S.sel = +row.dataset.k; renderShare(); }
+});
+// 只有电脑窗口能读到 /api/share；手机打开时它返回 404，顺便把只对电脑有用的按钮藏起来
+fetch('/api/share?brief=1').then(r => { if (r.ok) { $('#sbtn').classList.remove('hidden'); $('#kbtn').classList.remove('hidden'); } }).catch(() => {});
+
 addEventListener('keydown', e => {
+  if (!$('#smodal').classList.contains('hidden')) { if (e.key === 'Escape') $('#smodal').classList.add('hidden'); return; }
   if (!$('#kmodal').classList.contains('hidden')) { if (e.key === 'Escape') $('#kmodal').classList.add('hidden'); return; }
   if ($('#reader').classList.contains('hidden')) { if (e.key === '/' ) { e.preventDefault(); $('#q').focus(); } return; }
   const k = e.key;
@@ -483,6 +615,23 @@ addEventListener('keydown', e => {
 let wheelT = 0;
 $('#reader').addEventListener('wheel', e => {
   const now = Date.now(); if (now - wheelT < 250 || Math.abs(e.deltaY) < 4) return; wheelT = now; go(e.deltaY > 0 ? 1 : -1);
+}, {passive:true});
+// 触屏左右滑动翻页：手指往右滑 = 翻到左边那页（日漫是下一页）。双指缩放或已放大时不翻页，方便看细节
+let touch0 = null, swipeT = 0;
+$('#reader').addEventListener('touchstart', e => {
+  const zoomed = window.visualViewport && visualViewport.scale > 1.05;
+  touch0 = e.touches.length === 1 && !zoomed && !e.target.closest('.rbar, .menu')
+    ? {x:e.touches[0].clientX, y:e.touches[0].clientY} : null;
+}, {passive:true});
+$('#reader').addEventListener('touchmove', e => { if (e.touches.length > 1) touch0 = null }, {passive:true});
+$('#reader').addEventListener('touchend', e => {
+  if (!touch0) return;
+  const t = e.changedTouches[0], dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
+  touch0 = null;
+  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  swipeT = Date.now();
+  $('#menu').classList.add('hidden'); toggleChrome(false);
+  go(nextDir(dx > 0 ? 'l' : 'r'));
 }, {passive:true});
 let idleT;
 $('#reader').addEventListener('mousemove', () => {

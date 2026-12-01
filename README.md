@@ -19,6 +19,7 @@ Windows 上的本地漫画阅读器，界面仿 Kindle 电脑版。读取本地�
   - 每页只取原图，丢掉 KFX 里附带的预览小图
   - 有些漫画源会把横向跨页侧着放进竖页，导入时会自动检测并转正
 - **旋转本页**：阅读时点 Aa 菜单里的「旋转本页」，可以左转、右转或还原。自动转正偶尔会把目录页之类误判成跨页，用这个手动修正；旋转记录保存在 `rotations.json`，不改动原文件
+- **手机访问**：书架右上角点「手机访问」，设好密码并开启，手机浏览器打开显示的地址（或扫二维码）就能看，阅读进度和电脑共用。手机上支持左右滑动翻页、双指放大。配合 Tailscale（电脑和手机登录同一个账号）在外面用 4G 也能看，详见下文
 - 原生窗口（pywebview + WebView2），深色标题栏，不需要打开浏览器
 
 ## 运行
@@ -26,7 +27,7 @@ Windows 上的本地漫画阅读器，界面仿 Kindle 电脑版。读取本地�
 需要 Windows 10/11（自带 WebView2）和 Python 3.9+。
 
 ```bash
-pip install pywebview pillow      # 或 pip install -r requirements.txt
+pip install pywebview pillow qrcode    # 或 pip install -r requirements.txt（qrcode 可选，只用来显示二维码）
 python app.py
 ```
 
@@ -49,6 +50,7 @@ python app.py
 | --- | --- |
 | `progress.json` | 阅读进度 |
 | `rotations.json` | 手动旋转过的页 |
+| `share.json` | 手机访问的开关、端口、密码 |
 | `.cache/` | 封面缩略图、每页尺寸、旋转后的图片 |
 | `.webview/` | 窗口的本地存储（阅读设置等） |
 | `server.log` | 请求日志 |
@@ -64,7 +66,18 @@ python -m PyInstaller app.py --name MangaShelf --noconsole --onedir ^
   --collect-all webview
 ```
 
-`--add-data` 里必须写绝对路径。生成的程序在 `dist\MangaShelf\`，运行数据会写在 `MangaShelf.exe` 旁边。升级时只替换 `MangaShelf.exe` 和 `_internal`，保留 `config.json`、`progress.json`、`rotations.json` 和 `.cache`。
+`--add-data` 里必须写绝对路径。生成的程序在 `dist\MangaShelf\`，运行数据会写在 `MangaShelf.exe` 旁边。升级时只替换 `MangaShelf.exe` 和 `_internal`，保留 `config.json`、`progress.json`、`rotations.json`、`share.json` 和 `.cache`。
+
+## 手机访问
+
+1. 书架右上角点「手机访问」，勾选「开启手机访问」，填一个密码（至少 4 位），点「保存」。端口默认 47615。
+2. 第一次开启时 Windows 可能弹出防火墙提示，点「允许」。
+3. 手机浏览器打开对话框里显示的地址（或扫二维码），输入密码。登录会记住一年；在电脑上改密码后，所有手机都要重新登录。
+
+- **局域网地址**：手机和电脑在同一个 Wi-Fi 下才能用。
+- **Tailscale 地址**：在电脑和手机上都装 [Tailscale](https://tailscale.com)，登录同一个账号后，对话框里会多出 `100.x.x.x` 和机器名形式的地址，手机用 4G 或别的网络也能访问，不用在路由器上开端口。
+
+看漫画时电脑要开着、漫画书架要运行着。「从 Kindle 导入」和「手机访问」的设置只在电脑窗口里出现。手机上的阅读设置（单页/双页、背景）单独保存，和电脑互不影响。
 
 ## 命令行导入
 
@@ -79,8 +92,8 @@ python kindle.py <输出目录>    # 全部导入为 CBZ（已存在的跳过）
 
 | 文件 | 作用 |
 | --- | --- |
-| `app.py` | 入口：在随机端口启动本地服务，用 pywebview 打开原生窗口 |
-| `server.py` | 本地 HTTP 服务：书架、页面图片、进度、旋转、Kindle 导入接口 |
+| `app.py` | 入口：在随机端口启动本地服务（开了手机访问的话再启动一个带密码的服务），用 pywebview 打开原生窗口 |
+| `server.py` | 本地 HTTP 服务：书架、页面图片、进度、旋转、Kindle 导入、手机访问（密码登录）接口 |
 | `kindle.py` | 查找 Kindle 内容目录、读取书名、把 KFX 转成 CBZ |
 | `index.html` | 前端（书架和阅读器） |
 | `icon.ico` | 图标 |
